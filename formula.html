@@ -1,0 +1,64 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><script src="js/formula.js"></script><title>Formula Master</title></head>
+<body><div class="main">
+<div class="card">
+<div class="toolbar"><div class="spacer"></div><button class="btn" id="b-new" onclick="edit(-1)">＋ New formula</button></div>
+<div class="tablewrap"><table id="tbl"></table></div>
+<div class="hint">Available variables: Qty, Rate, Records, MarketRate (from Administration), Cost, FixedRate. No coding required — type the formula like in Excel.</div>
+</div>
+<div class="card"><h3>🧪 Test a formula</h3>
+<div class="formgrid">
+ <div><label>Formula</label><select id="t-f"></select></div>
+ <div><label>Qty</label><input type="number" id="t-qty" value="4000"></div>
+ <div><label>Rate</label><input type="number" id="t-rate" value="4.75"></div>
+ <div><label>Records</label><input type="number" id="t-rec" value="120"></div>
+ <div><label>Market rate</label><input type="number" step="0.01" id="t-mkt" value="2.33"></div>
+ <div><label>&nbsp;</label><button class="btn" onclick="test()">Calculate →</button></div>
+</div>
+<div class="result" id="t-res" style="max-width:640px"></div>
+</div></div>
+<script>
+shell('formula.html','Formula Master','Customer-specific calculations without coding — e.g. the BMW fuel formula');
+const R = can('rates');
+function render(){
+  document.getElementById('tbl').innerHTML=
+  '<tr><th></th><th>Code</th><th>Name</th><th>Applies to</th><th>Formula</th><th>Description</th></tr>'+
+  DB.formulas.map((f,i)=>`<tr><td>${R?`<button class="btn sec mini" onclick="edit(${i})">✏️ Edit</button>`:''}</td>
+   <td><b>${f.code}</b></td><td>${f.name}</td><td><span class="badge b">${f.applies}</span></td>
+   <td class="mono">${f.expr}</td><td class="hint" style="margin:0">${f.desc||''}</td></tr>`).join('');
+  document.getElementById('t-f').innerHTML=DB.formulas.map((f,i)=>`<option value="${i}">${f.code} — ${f.expr}</option>`).join('');
+  if(!R) document.getElementById('b-new').style.display='none';
+}
+function edit(i){
+  if(!R){ toast('Your role cannot edit formulas', true); return; }
+  const f=i>=0?DB.formulas[i]:{code:'',name:'',applies:'All',expr:'Qty*Rate',desc:''};
+  openModal(`<h3>${i>=0?'Edit':'New'} formula</h3><div class="formgrid">
+   <div><label>Code</label><input id="m-code" value="${f.code}" ${i>=0?'readonly':''}></div>
+   <div><label>Name</label><input id="m-name" value="${f.name}"></div>
+   <div><label>Applies to (product / customer)</label><input id="m-app" value="${f.applies}"></div>
+   <div style="grid-column:1/-1"><label>Formula</label><input id="m-expr" class="mono" value="${f.expr}"></div>
+   <div style="grid-column:1/-1"><label>Description</label><input id="m-desc" value="${f.desc||''}"></div></div>
+   <div class="actions"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveF(${i})">Save</button></div>`);
+}
+function saveF(i){
+  const v=id=>document.getElementById(id).value;
+  try{ evalFormula(v('m-expr'), {Qty:1,Rate:1,Records:1,MarketRate:1,Cost:1,FixedRate:1}); }
+  catch(e){ toast('⛔ '+e.message, true); return; }
+  const obj={code:v('m-code'),name:v('m-name'),applies:v('m-app'),expr:v('m-expr'),desc:v('m-desc')};
+  if(!obj.code){ toast('Code required', true); return; }
+  if(i>=0) Object.assign(DB.formulas[i],obj); else DB.formulas.push(obj);
+  save(); audit(i>=0?'UPDATE':'CREATE','Formula '+obj.code, obj.expr); closeModal(); render(); toast('✅ Formula saved — tested and valid');
+}
+function test(){
+  const f=DB.formulas[+document.getElementById('t-f').value];
+  const vars={Qty:+document.getElementById('t-qty').value,Rate:+document.getElementById('t-rate').value,
+    Records:+document.getElementById('t-rec').value,MarketRate:+document.getElementById('t-mkt').value,Cost:+document.getElementById('t-qty').value,FixedRate:+document.getElementById('t-rate').value};
+  try{
+    const r=evalFormula(f.expr, vars);
+    const el=document.getElementById('t-res'); el.style.display='block';
+    el.innerHTML=`<div class="line"><span class="mono">${f.expr}</span></div>
+     <div class="line"><span>With Qty=${vars.Qty}, Rate=${vars.Rate}, Records=${vars.Records}, MarketRate=${vars.MarketRate}</span></div>
+     <div class="line total"><span>Result</span><span>${fmt(r)} SAR</span></div>`;
+  }catch(e){ toast('⛔ '+e.message, true); }
+}
+render();
+</script></body></html>

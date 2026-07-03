@@ -1,0 +1,44 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><title>Reports</title></head>
+<body><div class="main">
+<div class="card">
+<div class="toolbar">
+ <select class="f" id="r-sel" onchange="run()" style="min-width:280px"></select>
+ <div class="spacer"></div>
+ <button class="btn sec" onclick="expRep()">⬇️ Export Excel</button>
+</div>
+<div class="tablewrap"><table id="tbl"></table></div>
+<div class="hint" id="desc"></div>
+</div></div>
+<script>
+shell('reports.html','Reports','All reports read live data — masters, June operations, and any invoices you generated');
+let CUR=[];
+const ref=new Date().toISOString().slice(0,10);
+function rateStatusLocal(r){ return rateStatus(r, ref); }
+const REPORTS={
+ 'Invoice Register':{d:'Every invoice and credit note with status',f:()=>[['Invoice No','Type','Customer','Period','Date','Net','VAT','Total','Status','Oracle'],...DB.invoices.map(i=>[i.no,i.doc,i.customer,periodLabel(i.periodY,i.periodM),i.date,fmt(i.sub),fmt(i.vat),fmt(i.total),i.status,i.posted?'Posted':'—'])]},
+ 'Revenue by Customer':{d:'June 2026 revenue per customer (from your Excel)',f:()=>[['Customer','Revenue SAR','% of total'],...DB.byCustomer.map(c=>[c[0],fmt(c[1]),(c[1]/DB.total*100).toFixed(1)+'%'])]},
+ 'Revenue by Product':{d:'June 2026 revenue per service',f:()=>[['Product','Revenue SAR','% of total'],...DB.byProduct.map(c=>[c[0],fmt(c[1]),(c[1]/DB.total*100).toFixed(1)+'%'])]},
+ 'Revenue by Location':{d:'June 2026 revenue per location',f:()=>[['Location','Revenue SAR','% of total'],...DB.byLocation.map(c=>[c[0],fmt(c[1]),(c[1]/DB.total*100).toFixed(1)+'%'])]},
+ 'Revenue by GL':{d:'June operations grouped by revenue GL account',f:()=>{const g={};DB.ops.forEach(o=>{const gl=glFor(o.customer,o.product).gl||'(unmapped)';g[gl]=(g[gl]||0)+o.final;});return [['Revenue GL','Amount SAR'],...Object.entries(g).sort((a,b)=>b[1]-a[1]).map(e=>[e[0],fmt(e[1])])];}},
+ 'VAT Report':{d:'Output VAT per invoice (15%)',f:()=>[['Invoice','Customer','Period','Net','VAT 15%','Total'],...DB.invoices.filter(i=>i.status!=='Cancelled').map(i=>[i.no,i.customer,periodLabel(i.periodY,i.periodM),fmt(i.sub),fmt(i.vat),fmt(i.total)])]},
+ 'Storage Analysis':{d:'Storage lines with Min/Max context',f:()=>[['Customer','Location','Qty (car-days)','Rate','Value SAR'],...DB.ops.filter(o=>o.product.toLowerCase().includes('storage')).map(o=>[o.customer,o.location,fmt0(o.qty),fmt(o.rate),fmt(o.final)])]},
+ 'Fuel Consumption':{d:'Fuel volumes and revenue by customer',f:()=>{const g={};DB.ops.filter(o=>o.product.toLowerCase().startsWith('fuel')).forEach(o=>{const k=o.customer+'|'+o.product;g[k]=g[k]||[0,0];g[k][0]+=o.qty;g[k][1]+=o.final;});return [['Customer','Fuel type','Liters','Revenue SAR'],...Object.entries(g).map(e=>[e[0].split('|')[0],e[0].split('|')[1],fmt0(e[1][0]),fmt(e[1][1])])];}},
+ 'Rate Expiry':{d:'Active rates expiring within alert window',f:()=>[['Customer','Product','Location','Rate','Effective To','Days left'],...DB.rates.filter(r=>rateStatusLocal(r)==='Active'&&r.effTo).map(r=>[r.customer,r.name,r.location,fmt(r.price),r.effTo,Math.round((new Date(r.effTo)-Date.now())/864e5)]).filter(r=>r[5]<DB.settings.alertDays).sort((a,b)=>a[5]-b[5])]},
+ 'Contract Expiry':{d:'Customer contracts nearing end date',f:()=>[['Customer','Contract Start','Contract End','Days left','Status'],...DB.customers.map(c=>[c.name,c.start,c.end,c.end?Math.round((new Date(c.end)-Date.now())/864e5):'—',c.status]).sort((a,b)=>(a[3]||9e9)-(b[3]||9e9))]},
+ 'Rate Utilization':{d:'Which rate card lines were actually used in June',f:()=>{const used=new Set(DB.ops.map(o=>custKeyOf(o.customer)+'|'+o.product.toLowerCase().split('-')[0].trim()));return [['Customer','Product','Location','Rate','Used in June?'],...DB.rates.slice(0,400).map(r=>[r.customer,r.name,r.location,typeof r.price==='number'?fmt(r.price):r.price,[...used].some(u=>u.startsWith(custKeyOf(r.customer).slice(0,4)))&&[...used].some(u=>r.name.toLowerCase().includes(u.split('|')[1]))?'Yes':'—'])];}},
+ 'Variance vs Controlled':{d:'System calculation vs controlled revenue from your Excel',f:()=>[['Customer','Product','Location','Calculated','Controlled','Variance'],...DB.ops.filter(o=>Math.abs(o.final-o.controlled)>0.5).map(o=>[o.customer,o.product,o.location,fmt(o.final),fmt(o.controlled),fmt(o.final-o.controlled)])]},
+ 'Open Billing (not yet invoiced)':{d:'Billing runs awaiting approval or invoicing',f:()=>[['Run','Period','Status','Lines','Net SAR'],...DB.runs.filter(r=>r.status!=='Invoiced'&&r.status!=='Cancelled').map(r=>[r.id,periodLabel(r.periodY,r.periodM),r.status,r.lines.length,fmt(r.total)])]},
+ 'Audit Trail':{d:'Every change: who, what, when',f:()=>[['Time','User','Role','Action','Entity','Details'],...DB.audit.map(a=>[a.ts,a.user,a.role,a.action,a.entity,a.details])]}
+};
+document.getElementById('r-sel').innerHTML=Object.keys(REPORTS).map(k=>`<option>${k}</option>`).join('');
+function run(){
+  const k=document.getElementById('r-sel').value;
+  CUR=REPORTS[k].f();
+  document.getElementById('desc').textContent=REPORTS[k].d;
+  document.getElementById('tbl').innerHTML=
+   '<tr>'+CUR[0].map(h=>`<th>${h}</th>`).join('')+'</tr>'+
+   (CUR.length>1? CUR.slice(1,401).map(r=>'<tr>'+r.map((c,i)=>`<td class="${typeof CUR[0][i]==='string'&&/SAR|Net|VAT|Total|Amount|Rate|Revenue|Qty|Liter|Value|Variance|Calculated|Controlled|left|%/.test(CUR[0][i])?'num':''}">${c}</td>`).join('')+'</tr>').join('') : '<tr><td colspan="'+CUR[0].length+'" class="hint">No data yet for this report</td></tr>');
+}
+function expRep(){ dl(document.getElementById('r-sel').value.replace(/\W+/g,'_'), CUR); }
+run();
+</script></body></html>

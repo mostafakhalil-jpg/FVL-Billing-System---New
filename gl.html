@@ -1,0 +1,30 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><title>GL Mapping</title></head>
+<body><div class="main">
+<div class="card">
+<div class="toolbar">
+ <input class="search" id="q" placeholder="🔍 Search customer..." oninput="render()">
+ <div class="spacer"></div>
+ <button class="btn sec" onclick="dl('gl_mapping',[['Customer','Oracle (Cost Center)','Receivable GL',...DB.glLabels],...DB.glmap.map(g=>[g.name,g.oracle,g.receivable,...DB.glLabels.map(l=>g.cols[l])])])">⬇️ Export Excel</button>
+</div>
+<div class="tablewrap"><table id="tbl"></table></div>
+<div class="hint">Click any GL cell to edit it (Admin / Commercial). Cost Center = Oracle customer code. Business Unit: MLS Motors.</div>
+</div></div>
+<script>
+shell('gl.html','GL Mapping','Customer × Product → Revenue GL, Receivable GL, Cost Center — exactly like your Excel');
+const M = can('master');
+function render(){
+  const q=(document.getElementById('q').value||'').toLowerCase();
+  document.getElementById('tbl').innerHTML=
+  '<tr><th>Customer</th><th>Cost Center</th><th>Receivable GL</th>'+DB.glLabels.map(l=>'<th>'+l+'</th>').join('')+'</tr>'+
+  DB.glmap.map((g,i)=>({g,i})).filter(x=>!q||x.g.name.toLowerCase().includes(q)).map(x=>
+   `<tr><td><b>${x.g.name}</b></td><td>${x.g.oracle}</td><td class="mono">${x.g.receivable}</td>`+
+   DB.glLabels.map(l=>`<td class="mono ${M?'editable':''}" style="${M?'cursor:pointer;border-bottom:1px dashed #93c5fd':''}" onclick="${M?`editCell(${x.i},'${l}')`:''}">${x.g.cols[l]||'—'}</td>`).join('')+'</tr>').join('');
+}
+function editCell(i,label){
+  const g=DB.glmap[i];
+  const v=prompt('Revenue GL for '+g.name+' — '+label+':', g.cols[label]||'');
+  if(v===null) return;
+  g.cols[label]=v.trim(); save(); audit('UPDATE','GL '+g.name+' / '+label, v); render(); toast('✅ GL updated — recorded in audit trail');
+}
+render();
+</script></body></html>

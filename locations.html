@@ -1,0 +1,41 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><title>Location Master</title></head>
+<body><div class="main">
+<div class="card">
+<div class="toolbar"><div class="spacer"></div>
+ <button class="btn" id="b-new" onclick="edit(-1)">＋ New location</button>
+ <button class="btn sec" onclick="dl('locations',[['Location','Type','Region','Country','Capacity','Status'],...DB.locations.map(l=>[l.name,l.type,l.region,l.country,l.capacity,l.status])])">⬇️ Export Excel</button>
+</div>
+<div class="tablewrap"><table id="tbl"></table></div>
+</div></div>
+<script>
+shell('locations.html','Location Master','Warehouses, yards and branches');
+const M = can('master');
+function render(){
+  document.getElementById('tbl').innerHTML=
+  '<tr><th></th><th>Location</th><th>Type</th><th>Region</th><th>Country</th><th class="num">Capacity (cars)</th><th>Status</th></tr>'+
+  DB.locations.map((l,i)=>`<tr><td>${M?`<button class="btn sec mini" onclick="edit(${i})">✏️ Edit</button>`:''}</td>
+   <td><b>${l.name}</b></td><td>${l.type}</td><td>${l.region||'—'}</td><td>${l.country}</td><td class="num">${l.capacity||'—'}</td>
+   <td><span class="badge ${l.status==='Active'?'g':'gray'}">${l.status}</span></td></tr>`).join('');
+  if(!M) document.getElementById('b-new').style.display='none';
+}
+function edit(i){
+  if(!M){ toast('Your role cannot edit master data', true); return; }
+  const l=i>=0?DB.locations[i]:{name:'',type:'Yard',region:'',country:'SA',capacity:'',status:'Active'};
+  openModal(`<h3>${i>=0?'Edit':'New'} location</h3><div class="formgrid">
+   <div><label>Name</label><input id="m-name" value="${l.name}"></div>
+   <div><label>Type</label><select id="m-type"><option ${l.type==='Yard'?'selected':''}>Yard</option><option ${l.type==='Warehouse'?'selected':''}>Warehouse</option><option ${l.type==='Branch'?'selected':''}>Branch</option><option ${l.type==='Port'?'selected':''}>Port</option></select></div>
+   <div><label>Region</label><input id="m-reg" value="${l.region||''}"></div>
+   <div><label>Country</label><input id="m-cty" value="${l.country}"></div>
+   <div><label>Capacity</label><input type="number" id="m-cap" value="${l.capacity||''}"></div>
+   <div><label>Status</label><select id="m-st"><option ${l.status==='Active'?'selected':''}>Active</option><option ${l.status==='Inactive'?'selected':''}>Inactive</option></select></div></div>
+   <div class="actions"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveL(${i})">Save</button></div>`);
+}
+function saveL(i){
+  const v=id=>document.getElementById(id).value;
+  const obj={name:v('m-name'),type:v('m-type'),region:v('m-reg'),country:v('m-cty'),capacity:v('m-cap'),status:v('m-st')};
+  if(!obj.name){ toast('Name required', true); return; }
+  if(i>=0) Object.assign(DB.locations[i],obj); else DB.locations.push(obj);
+  save(); audit(i>=0?'UPDATE':'CREATE','Location '+obj.name,''); closeModal(); render(); toast('✅ Saved');
+}
+render();
+</script></body></html>

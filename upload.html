@@ -1,0 +1,33 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><script src="js/formula.js"></script><script src="js/validation.js"></script><script src="js/billing.js"></script><script src="js/upload.js"></script><title>Operational Upload</title></head>
+<body><div class="main">
+<div class="steps"><span class="step on">1 Upload</span><span class="step">2 Validate</span><span class="step">3 Calculate</span><span class="step">4 Review</span><span class="step">5 Approve</span><span class="step">6 Invoice</span><span class="step">7 Oracle</span></div>
+<div class="card">
+<div class="toolbar">
+ <label style="font-size:12px;font-weight:600;color:#4b5563">Billing period:</label>
+ <select class="f" id="p-month"></select>
+ <select class="f" id="p-year"><option>2026</option><option>2027</option></select>
+ <div class="spacer"></div>
+ <button class="btn sec" onclick="dl('upload_template',[['Customer','Product','Location','Qty','Records'],['BMW','Inbound','Riyadh',130,130],['BMW','Storage','Riyadh',9500,9500],['BMW','Fuel-91','Riyadh',4000,120],['MG','Outbound','Khumra MG',250,250]])">⬇️ Download template</button>
+ <button class="btn sec" onclick="loadJuneData()">▶️ Try with your June Excel data</button>
+</div>
+<div class="dropzone" id="dz" onclick="document.getElementById('up-file').click()">
+ 📂 Click to choose your Excel / CSV file — or drag it here<br>
+ <span class="hint">Columns: Customer, Product, Location, Qty, Records</span>
+</div>
+<input type="file" id="up-file" accept=".csv,.xlsx,.xls" style="display:none">
+<div id="up-summary" style="margin-top:14px"></div>
+<div class="tablewrap" id="up-wrap" style="display:none;margin-top:10px"><table id="t-up"></table></div>
+<div id="up-actions" style="margin-top:14px"></div>
+</div>
+<div class="card"><h3>Previous uploads</h3><table id="t-hist"></table></div>
+</div>
+<script>
+shell('upload.html','Operational Upload','Step 1 of the monthly billing cycle. All validations run before anything is calculated.');
+document.getElementById('p-month').innerHTML=MONTHS.slice(1).map((m,i)=>`<option value="${i+1}" ${i+1===6?'selected':''}>${m}</option>`).join('');
+document.getElementById('up-file').onchange=function(){ if(this.files[0]) handleUploadFile(this.files[0]); this.value=''; };
+const dz=document.getElementById('dz');
+dz.ondragover=e=>{e.preventDefault();};
+dz.ondrop=e=>{e.preventDefault(); if(e.dataTransfer.files[0]) handleUploadFile(e.dataTransfer.files[0]);};
+document.getElementById('t-hist').innerHTML='<tr><th>Date</th><th>File</th><th>Period</th><th class="num">Rows</th></tr>'+
+ (DB.uploads.length? DB.uploads.map(u=>`<tr><td>${u.date}</td><td>${u.fname}</td><td>${periodLabel(u.periodY,u.periodM)}</td><td class="num">${u.rows}</td></tr>`).join(''):'<tr><td colspan="4" class="hint">No uploads yet</td></tr>');
+</script></body></html>

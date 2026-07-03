@@ -1,0 +1,45 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><title>Product Master</title></head>
+<body><div class="main">
+<div class="card">
+<div class="toolbar">
+ <div class="spacer"></div>
+ <button class="btn" id="b-new" onclick="edit(-1)">＋ New product</button>
+ <button class="btn sec" onclick="dl('products',[['Product','Category (GL group)','UOM','Formula','VAT %','Status'],...DB.products.map(p=>[p.name,p.category,p.uom,p.formula,p.vat,p.status])])">⬇️ Export Excel</button>
+</div>
+<div class="tablewrap"><table id="tbl"></table></div>
+<div class="hint">Each product is linked to a GL group (see GL Mapping), a UOM, a calculation formula, and VAT.</div>
+</div></div>
+<script>
+shell('products.html','Product Master','Every billable item: Inbound, Outbound, Storage, Fuel, PDI, Custom Clearance…');
+const M = can('master');
+function render(){
+  document.getElementById('tbl').innerHTML=
+  '<tr><th></th><th>Product</th><th>GL group</th><th>UOM</th><th>Formula</th><th class="num">VAT %</th><th>Status</th></tr>'+
+  DB.products.map((p,i)=>`<tr><td>${M?`<button class="btn sec mini" onclick="edit(${i})">✏️ Edit</button>`:''}</td>
+   <td><b>${p.name}</b></td><td><span class="badge p">${p.category}</span></td><td>${p.uom}</td>
+   <td class="mono">${p.formula}</td><td class="num">${p.vat}%</td>
+   <td><span class="badge ${p.status==='Active'?'g':'gray'}">${p.status}</span></td></tr>`).join('');
+  if(!M) document.getElementById('b-new').style.display='none';
+}
+function edit(i){
+  if(!M){ toast('Your role cannot edit master data', true); return; }
+  const p=i>=0?DB.products[i]:{name:'',category:'Other services',uom:'Unit',formula:'STD',vat:15,status:'Active'};
+  const cats=['Inbound','Outbound','Storage','Fuel','Custom clearance','Technical services','Rent','Other services'];
+  openModal(`<h3>${i>=0?'Edit':'New'} product</h3><div class="formgrid">
+   <div><label>Product name</label><input id="m-name" value="${p.name}"></div>
+   <div><label>GL group</label><select id="m-cat">${cats.map(c=>`<option ${c===p.category?'selected':''}>${c}</option>`).join('')}</select></div>
+   <div><label>UOM</label><input id="m-uom" value="${p.uom}"></div>
+   <div><label>Formula</label><select id="m-for">${DB.formulas.map(f=>`<option ${f.code===p.formula?'selected':''}>${f.code}</option>`).join('')}</select></div>
+   <div><label>VAT %</label><input type="number" id="m-vat" value="${p.vat}"></div>
+   <div><label>Status</label><select id="m-st"><option ${p.status==='Active'?'selected':''}>Active</option><option ${p.status==='Inactive'?'selected':''}>Inactive</option></select></div></div>
+   <div class="actions"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveP(${i})">Save</button></div>`);
+}
+function saveP(i){
+  const v=id=>document.getElementById(id).value;
+  const obj={name:v('m-name'),category:v('m-cat'),uom:v('m-uom'),formula:v('m-for'),vat:+v('m-vat')||15,status:v('m-st')};
+  if(!obj.name){ toast('Name required', true); return; }
+  if(i>=0) Object.assign(DB.products[i],obj); else DB.products.push(obj);
+  save(); audit(i>=0?'UPDATE':'CREATE','Product '+obj.name,''); closeModal(); render(); toast('✅ Saved');
+}
+render();
+</script></body></html>

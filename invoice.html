@@ -1,0 +1,74 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><script src="js/formula.js"></script><script src="js/validation.js"></script><script src="js/billing.js"></script><title>Invoices</title></head>
+<body><div class="main">
+<div class="steps"><span class="step done">1-4 Upload → Review</span><span class="step done">5 Approve</span><span class="step on">6 Invoice</span><span class="step on">7 Oracle Export</span><span class="step">8 Archive</span></div>
+<div class="card">
+<div class="toolbar">
+ <select class="f" id="f-st" onchange="render()"><option value="">All statuses</option><option>Draft</option><option>Approved</option><option>Posted</option><option>Cancelled</option></select>
+ <div class="spacer"></div>
+ <button class="btn sec" onclick="dl('invoice_register',[['Invoice No','Type','Customer','Period','Date','Net','VAT','Total','Status','Posted to Oracle'],...DB.invoices.map(i=>[i.no,i.doc,i.customer,periodLabel(i.periodY,i.periodM),i.date,i.sub,i.vat,i.total,i.status,i.posted?'Yes':'No'])])">⬇️ Invoice register (Excel)</button>
+</div>
+<div class="tablewrap"><table id="tbl"></table></div>
+<div class="hint" id="empty"></div>
+</div>
+<div id="preview"></div>
+</div>
+<script>
+shell('invoice.html','Invoices','Generate → Approve → Export PDF / Excel → Post to Oracle → Credit Note');
+function stBadge(s){ return {Draft:'y',Approved:'b',Posted:'g',Cancelled:'r'}[s]||'gray'; }
+function render(){
+  const fs=document.getElementById('f-st').value;
+  const list=DB.invoices.filter(i=>!fs||i.status===fs);
+  document.getElementById('empty').innerHTML=DB.invoices.length?'':'No invoices yet. Go to <a href="upload.html" style="color:#2563eb"><b>Operational Upload</b></a> → Generate Billing → Approve → Generate invoices.';
+  const A=can('approve'), I=can('invoice');
+  document.getElementById('tbl').innerHTML=
+  '<tr><th>Invoice No</th><th>Type</th><th>Customer</th><th>Billing month</th><th class="num">Net</th><th class="num">VAT</th><th class="num">Total</th><th>Status</th><th>Actions</th></tr>'+
+  list.map((v,ix)=>{
+   const i0=DB.invoices.indexOf(v);
+   let acts=`<button class="btn sec mini" onclick="preview(${i0})">👁 Preview</button> <button class="btn sec mini" onclick="expX(${i0})">⬇️ Excel</button>`;
+   if(v.status==='Draft'&&A) acts+=` <button class="btn ok mini" onclick="approve(${i0})">✔ Approve</button>`;
+   if((v.status==='Approved'||v.status==='Posted')&&I) acts+=` <button class="btn mini" onclick="oracleCsv(DB.invoices[${i0}]);render()">🔗 Post Oracle</button>`;
+   if(v.status!=='Cancelled'&&I&&v.doc==='INV') acts+=` <button class="btn sec mini" onclick="creditNote(${i0})">↩ Credit note</button> <button class="btn danger mini" onclick="cancel(${i0})">✖</button>`;
+   return `<tr><td><b>${v.no}</b></td><td><span class="badge ${v.doc==='CN'?'r':'b'}">${v.doc==='CN'?'Credit Note':'Invoice'}</span></td>
+    <td>${v.customer}</td><td>${periodLabel(v.periodY,v.periodM)}</td>
+    <td class="num">${fmt(v.sub)}</td><td class="num">${fmt(v.vat)}</td><td class="num"><b>${fmt(v.total)}</b></td>
+    <td><span class="badge ${stBadge(v.status)}">${v.status}</span>${v.posted?' <span class="badge g">Oracle ✓</span>':''}</td><td style="white-space:nowrap">${acts}</td></tr>`;
+  }).join('');
+}
+function approve(i){ DB.invoices[i].status='Approved'; save(); audit('APPROVE','Invoice '+DB.invoices[i].no, fmt(DB.invoices[i].total)); render(); toast('✅ Invoice approved'); }
+function cancel(i){ if(confirm('Cancel invoice '+DB.invoices[i].no+'?')){ DB.invoices[i].status='Cancelled'; save(); audit('REJECT','Invoice '+DB.invoices[i].no,'Cancelled'); render(); } }
+function creditNote(i){
+  const v=DB.invoices[i];
+  const amt=parseFloat(prompt('Credit note amount (net, SAR) against '+v.no+'\nInvoice net: '+fmt(v.sub), v.sub));
+  if(isNaN(amt)||amt<=0) return;
+  DB.seq.cn++;
+  const vat=Math.round(amt*DB.settings.vat)/100;
+  DB.invoices.unshift({no:'CN-'+v.periodY+'-'+String(DB.seq.cn).padStart(4,'0'),doc:'CN',customer:v.customer,oracle:v.oracle,
+   periodY:v.periodY,periodM:v.periodM,date:new Date().toISOString().slice(0,10),terms:v.terms,runId:v.runId,
+   lines:[{customer:v.customer,product:'Credit against '+v.no,location:'',qty:1,rate:-amt,base:-amt,adj:0,net:-amt,vat:-vat,total:-(amt+vat),gl:v.lines[0]?v.lines[0].gl:'',cc:v.lines[0]?v.lines[0].cc:'',formula:'STD',uom:'',records:0,note:''}],
+   sub:-amt,vat:-vat,total:-(amt+vat),status:'Draft',posted:false,ref:v.no});
+  save(); audit('CREATE','Credit note against '+v.no, fmt(amt)); render(); toast('✅ Credit note created (Draft) — needs Finance approval');
+}
+function expX(i){ const v=DB.invoices[i]; dl(v.no,[['Invoice',v.no],['Customer',v.customer],['Period',periodLabel(v.periodY,v.periodM)],[],['Product','Location','Qty','Rate','Net','VAT','Total','GL'],...v.lines.map(l=>[l.product,l.location,l.qty,l.rate,l.net,l.vat,l.total,l.gl]),[],['','','','Subtotal',v.sub],['','','','VAT',v.vat],['','','','Total',v.total]]); }
+function preview(i){
+  const v=DB.invoices[i];
+  document.getElementById('preview').innerHTML=
+  `<div class="card no-print" style="display:flex;gap:8px"><button class="btn" onclick="window.print()">🖨 Export PDF / Print</button>
+   <button class="btn sec" onclick="expX(${i})">⬇️ Excel</button>
+   <button class="btn sec" onclick="location.href='mailto:?subject='+encodeURIComponent('${v.no} — ${v.customer}')+'&body='+encodeURIComponent('Please find invoice ${v.no}, total ${fmt(v.total)} SAR for ${periodLabel(v.periodY,v.periodM)}.')">✉️ Email</button>
+   <button class="btn sec" onclick="document.getElementById('preview').innerHTML=''">Close preview</button></div>
+  <div class="inv-doc">
+   <div class="inv-head">
+    <div><h2>${v.doc==='CN'?'CREDIT NOTE':'TAX INVOICE'}</h2><div style="font-size:13px;color:#4b5563;margin-top:6px">MLS — Mynaghi Logistics Services<br>Jeddah, Kingdom of Saudi Arabia<br>VAT: 300000000000003</div></div>
+    <div class="inv-meta"><b>${v.doc==='CN'?'CN':'Invoice'} #:</b> ${v.no}${v.ref?'<br><b>Against:</b> '+v.ref:''}<br><b>Date:</b> ${v.date}<br><b>Customer:</b> ${v.customer} (Oracle: ${v.oracle})<br><b>Period:</b> ${periodLabel(v.periodY,v.periodM)}<br><b>Terms:</b> ${v.terms}<br><b>Status:</b> ${v.status}</div>
+   </div>
+   <table><tr><th>#</th><th>Description</th><th>Location</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Net</th><th class="num">VAT 15%</th><th class="num">Total</th></tr>
+   ${v.lines.map((l,n)=>`<tr><td>${n+1}</td><td>${l.product}</td><td>${l.location}</td><td class="num">${fmt0(l.qty)}</td><td class="num">${fmt(l.rate)}</td><td class="num">${fmt(l.net)}</td><td class="num">${fmt(l.vat)}</td><td class="num">${fmt(l.total)}</td></tr>`).join('')}
+   </table>
+   <div class="totals"><div class="line"><span>Subtotal</span><span>${fmt(v.sub)} SAR</span></div>
+   <div class="line"><span>VAT ${DB.settings.vat}%</span><span>${fmt(v.vat)} SAR</span></div>
+   <div class="line grand"><span>Total due</span><span>${fmt(v.total)} SAR</span></div></div>
+  </div>`;
+  window.scrollTo(0,document.body.scrollHeight);
+}
+render();
+</script></body></html>

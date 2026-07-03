@@ -1,0 +1,63 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><script src="js/formula.js"></script><script src="js/validation.js"></script><script src="js/billing.js"></script><title>Billing Review</title></head>
+<body><div class="main">
+<div class="steps"><span class="step done">1 Upload</span><span class="step done">2 Validate</span><span class="step done">3 Calculate</span><span class="step on">4 Review</span><span class="step" id="st-app">5 Approve</span><span class="step">6 Invoice</span><span class="step">7 Oracle</span></div>
+<div class="card">
+<div class="toolbar">
+ <select class="f" id="f-run" onchange="renderRun()"></select>
+ <select class="f" id="f-cust" onchange="renderLines()"><option value="">All customers</option></select>
+ <select class="f" id="f-loc" onchange="renderLines()"><option value="">All locations</option></select>
+ <select class="f" id="f-prod" onchange="renderLines()"><option value="">All products</option></select>
+ <div class="spacer"></div>
+ <button class="btn sec" onclick="expRun()">⬇️ Export Excel</button>
+</div>
+<div id="run-info"></div>
+<div class="tablewrap"><table id="tbl"></table></div>
+<div id="run-actions" style="margin-top:14px"></div>
+</div></div>
+<script>
+shell('billing.html','Billing Review','Exactly like your Excel review sheet: qty × rate, Min/Max adjustment, VAT, GL — line by line');
+let RUN=null;
+const sel=document.getElementById('f-run');
+sel.innerHTML = DB.runs.length? DB.runs.map(r=>`<option value="${r.id}">${r.id} — ${periodLabel(r.periodY,r.periodM)} (${r.status})</option>`).join('') : '<option value="">No billing runs yet — go to Operational Upload</option>';
+const qs=new URLSearchParams(location.search).get('run');
+if(qs) sel.value=qs;
+function renderRun(){
+  RUN=DB.runs.find(r=>r.id===sel.value);
+  if(!RUN){ document.getElementById('run-info').innerHTML='<div class="note">No billing run selected. Go to <a href="upload.html" style="color:#2563eb"><b>Operational Upload</b></a>, load data and press Generate Billing.</div>'; document.getElementById('tbl').innerHTML=''; document.getElementById('run-actions').innerHTML=''; return; }
+  const fc=document.getElementById('f-cust'), fl=document.getElementById('f-loc'), fp=document.getElementById('f-prod');
+  fc.innerHTML='<option value="">All customers</option>'+[...new Set(RUN.lines.map(l=>l.customer))].map(c=>`<option>${c}</option>`).join('');
+  fl.innerHTML='<option value="">All locations</option>'+[...new Set(RUN.lines.map(l=>l.location))].map(c=>`<option>${c}</option>`).join('');
+  fp.innerHTML='<option value="">All products</option>'+[...new Set(RUN.lines.map(l=>l.product))].map(c=>`<option>${c}</option>`).join('');
+  renderLines();
+}
+function renderLines(){
+  if(!RUN) return;
+  const fc=document.getElementById('f-cust').value, fl=document.getElementById('f-loc').value, fp=document.getElementById('f-prod').value;
+  const ls=RUN.lines.filter(l=>(!fc||l.customer===fc)&&(!fl||l.location===fl)&&(!fp||l.product===fp));
+  const sum=k=>ls.reduce((s,l)=>s+(+l[k]||0),0);
+  document.getElementById('run-info').innerHTML=
+   `<div class="kpis"><div class="kpi"><div class="l">Run</div><div class="v" style="font-size:15px">${RUN.id}</div></div>
+    <div class="kpi"><div class="l">Lines</div><div class="v">${ls.length}</div></div>
+    <div class="kpi"><div class="l">Net (SAR)</div><div class="v">${fmt0(sum('net'))}</div></div>
+    <div class="kpi"><div class="l">VAT</div><div class="v">${fmt0(sum('vat'))}</div></div>
+    <div class="kpi"><div class="l">Total</div><div class="v">${fmt0(sum('total'))}</div></div>
+    <div class="kpi ${RUN.status==='Approved'?'ok':'warn'}"><div class="l">Status</div><div class="v" style="font-size:15px">${RUN.status}</div></div></div>`;
+  document.getElementById('tbl').innerHTML=
+   '<tr><th>Customer</th><th>Product</th><th>Location</th><th class="num">Qty</th><th class="num">Rate</th><th>Formula</th><th class="num">Amount</th><th class="num">Min/Max adj</th><th class="num">Net</th><th class="num">VAT</th><th>GL</th><th>Note</th></tr>'+
+   ls.map(l=>`<tr><td>${l.customer}</td><td>${l.product}</td><td>${l.location}</td>
+    <td class="num">${fmt0(l.qty)}</td><td class="num">${fmt(l.rate)}</td><td><span class="badge gray">${l.formula}</span></td>
+    <td class="num">${fmt(l.base)}</td><td class="num" style="color:${l.adj<0?'#b91c1c':l.adj>0?'#047857':'#6b7280'}">${l.adj?fmt(l.adj):'—'}</td>
+    <td class="num"><b>${fmt(l.net)}</b></td><td class="num">${fmt(l.vat)}</td>
+    <td class="mono">${l.gl||'—'}</td><td class="hint" style="margin:0">${l.note||''}</td></tr>`).join('');
+  const A=can('approve');
+  document.getElementById('run-actions').innerHTML =
+   RUN.status==='Calculated' ? `<button class="btn ok" ${A?'':'disabled'} onclick="approveRun()">✔ Approve run</button> <button class="btn danger" onclick="cancelRun()">✖ Cancel run</button>${A?'':' <span class="hint">Only Finance / Admin can approve</span>'}`
+   : RUN.status==='Approved' ? `<button class="btn" ${can('invoice')?'':'disabled'} onclick="genInv()">🧾 Generate invoices →</button>`
+   : `<span class="badge g">Invoiced — see the Invoices screen</span>`;
+}
+function approveRun(){ RUN.status='Approved'; save(); audit('APPROVE','Billing run '+RUN.id, fmt(RUN.total)+' SAR'); renderRun(); toast('✅ Run approved — you can now generate invoices'); }
+function cancelRun(){ if(confirm('Cancel this billing run?')){ RUN.status='Cancelled'; save(); audit('REJECT','Billing run '+RUN.id,''); renderRun(); } }
+function genInv(){ const created=generateInvoices(RUN); if(created.length) location.href='invoice.html'; else renderRun(); }
+function expRun(){ if(!RUN) return; dl(RUN.id,[['Customer','Product','Location','Qty','Rate','Formula','Amount','MinMax Adj','Net','VAT','Total','GL','Note'],...RUN.lines.map(l=>[l.customer,l.product,l.location,l.qty,l.rate,l.formula,l.base,l.adj,l.net,l.vat,l.total,l.gl,l.note])]); }
+renderRun();
+</script></body></html>

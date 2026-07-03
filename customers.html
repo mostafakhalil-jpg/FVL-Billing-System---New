@@ -1,0 +1,62 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><title>Customer Master</title></head>
+<body><div class="main">
+<div class="card">
+<div class="toolbar">
+  <input class="search" id="q" placeholder="🔍 Search customers..." oninput="render()">
+  <div class="spacer"></div>
+  <button class="btn" id="b-new" onclick="edit(-1)">＋ New</button>
+  <button class="btn sec" onclick="dl('customers',[['Customer','Oracle','Account','VAT No','Receivable GL','Terms','Currency','Contract Start','Contract End','Status'],...DB.customers.map(c=>[c.name,c.oracle,c.acc,c.vat_no,c.receivable,c.terms,c.currency,c.start,c.end,c.status])])">⬇️ Export Excel</button>
+  <button class="btn sec" onclick="document.getElementById('imp').click()">⬆️ Import Excel</button>
+  <input type="file" id="imp" accept=".csv,.xlsx" style="display:none">
+</div>
+<div class="tablewrap"><table id="tbl"></table></div>
+</div></div>
+<script>
+shell('customers.html','Customer Master','One customer can have many rate cards. Contract dates control whether billing is allowed.');
+const M = can('master');
+function render(){
+  const q=(document.getElementById('q').value||'').toLowerCase();
+  document.getElementById('tbl').innerHTML =
+   '<tr><th></th><th>Customer</th><th>Oracle</th><th>VAT No</th><th>Terms</th><th>Currency</th><th>Contract Start</th><th>Contract End</th><th>Status</th></tr>'+
+   DB.customers.map((c,i)=>({c,i})).filter(x=>!q||x.c.name.toLowerCase().includes(q)).map(x=>
+    `<tr><td>${M?`<button class="btn sec mini" onclick="edit(${x.i})">✏️ Edit</button> <button class="btn danger mini" onclick="del(${x.i})">🗑</button>`:''}</td>
+     <td><b>${x.c.name}</b></td><td>${x.c.oracle}</td><td class="mono">${x.c.vat_no||''}</td><td>${x.c.terms}</td><td>${x.c.currency}</td>
+     <td>${x.c.start}</td><td>${x.c.end}</td><td><span class="badge ${x.c.status==='Active'?'g':'gray'}">${x.c.status}</span></td></tr>`).join('');
+  if(!M) document.getElementById('b-new').style.display='none';
+}
+function edit(i){
+  if(!M){ toast('Your role cannot edit master data', true); return; }
+  const c = i>=0? DB.customers[i] : {name:'',oracle:'',vat_no:'',terms:'30 Days',currency:'SAR',start:'2026-01-01',end:'2026-12-31',status:'Active',receivable:'',acc:'',cols:{}};
+  openModal(`<h3>${i>=0?'Edit':'New'} customer</h3><div class="formgrid">
+   <div><label>Customer name</label><input id="m-name" value="${c.name}"></div>
+   <div><label>Oracle customer code</label><input id="m-oracle" value="${c.oracle}"></div>
+   <div><label>VAT number</label><input id="m-vat" value="${c.vat_no||''}"></div>
+   <div><label>Payment terms</label><input id="m-terms" value="${c.terms}"></div>
+   <div><label>Currency</label><select id="m-cur">${DB.settings.currencies.map(x=>`<option ${x===c.currency?'selected':''}>${x}</option>`).join('')}</select></div>
+   <div><label>Status</label><select id="m-status"><option ${c.status==='Active'?'selected':''}>Active</option><option ${c.status==='Inactive'?'selected':''}>Inactive</option></select></div>
+   <div><label>Contract start</label><input type="date" id="m-start" value="${c.start}"></div>
+   <div><label>Contract end</label><input type="date" id="m-end" value="${c.end}"></div>
+   <div style="grid-column:1/-1"><label>Receivable GL</label><input id="m-rec" class="mono" value="${c.receivable||''}"></div></div>
+   <div class="actions"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveC(${i})">Save</button></div>`);
+}
+function saveC(i){
+  const v=id=>document.getElementById(id).value;
+  const obj={name:v('m-name'),oracle:v('m-oracle'),vat_no:v('m-vat'),terms:v('m-terms'),currency:v('m-cur'),status:v('m-status'),start:v('m-start'),end:v('m-end'),receivable:v('m-rec')};
+  if(!obj.name){ toast('Name is required', true); return; }
+  if(i>=0) Object.assign(DB.customers[i], obj); else DB.customers.push({...obj, acc:'', cols:{}});
+  save(); audit(i>=0?'UPDATE':'CREATE','Customer '+obj.name,''); closeModal(); render(); toast('✅ Saved — change recorded in audit trail');
+}
+function del(i){
+  if(!confirm('Delete '+DB.customers[i].name+'? (In production this is blocked if the customer has invoices)')) return;
+  audit('DELETE','Customer '+DB.customers[i].name,''); DB.customers.splice(i,1); save(); render();
+}
+document.getElementById('imp').onchange=function(){
+  if(!M){ toast('Your role cannot import', true); return; }
+  readFileRows(this.files[0], rows=>{
+    let added=0;
+    rows.slice(1).forEach(r=>{ if(r[0] && !DB.customers.some(c=>c.name===String(r[0]))){ DB.customers.push({name:String(r[0]),oracle:String(r[1]||''),acc:'',vat_no:String(r[3]||''),receivable:String(r[4]||''),terms:String(r[5]||'30 Days'),currency:'SAR',start:'2026-01-01',end:'2026-12-31',status:'Active',cols:{}}); added++; } });
+    save(); audit('CREATE','Customer import',added+' customers'); render(); toast('✅ Imported '+added+' new customers');
+  }); this.value='';
+};
+render();
+</script></body></html>

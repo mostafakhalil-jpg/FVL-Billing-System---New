@@ -1,0 +1,96 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><title>Rate Cards</title></head>
+<body><div class="main">
+<div class="card">
+<div class="toolbar">
+  <input class="search" id="q" placeholder="🔍 Search... e.g. BMW Storage" oninput="render()">
+  <select class="f" id="f-status" onchange="render()"><option value="">All statuses</option><option>Active</option><option>Future</option><option>Expired</option><option>Inactive</option></select>
+  <div class="spacer"></div>
+  <button class="btn" id="b-new" onclick="edit(-1)">＋ New rate</button>
+  <button class="btn sec" onclick="expAll()">⬇️ Export Excel</button>
+  <button class="btn sec" onclick="document.getElementById('imp').click()">⬆️ Import Excel</button>
+  <input type="file" id="imp" accept=".csv,.xlsx" style="display:none">
+</div>
+<div class="tablewrap"><table id="tbl"></table></div>
+<div class="hint" id="shown"></div>
+</div></div>
+<script>
+shell('rates.html','Rate Cards','The system picks the correct rate by billing month automatically. Historical rates are never edited — a change creates a new version.');
+const R = can('rates');
+function badge(s){ return {Active:'g',Future:'b',Expired:'r',Inactive:'gray'}[s]||'gray'; }
+function render(){
+  const q=(document.getElementById('q').value||'').toLowerCase();
+  const fs=document.getElementById('f-status').value;
+  const rows=DB.rates.map((r,i)=>({r,i,st:rateStatus(r)}))
+    .filter(x=>(!q||(x.r.customer+' '+x.r.name+' '+x.r.location).toLowerCase().includes(q)) && (!fs||x.st===fs));
+  document.getElementById('tbl').innerHTML=
+   '<tr><th></th><th>Customer</th><th>Product / Service</th><th>Location</th><th>UOM</th><th class="num">Rate</th><th>Effective From</th><th>Effective To</th><th>Ver</th><th>Status</th></tr>'+
+   rows.slice(0,300).map(x=>
+    `<tr><td>${R?`<button class="btn sec mini" onclick="edit(${x.i})">✏️</button> <button class="btn sec mini" onclick="copyRate(${x.i})">📋 Copy</button> <button class="btn sec mini" onclick="history(${x.i})">🕘</button>`:''}</td>
+     <td>${x.r.customer}</td><td>${x.r.name}</td><td>${x.r.location}</td><td>${x.r.uom}</td>
+     <td class="num"><b>${typeof x.r.price==='number'?fmt(x.r.price):(x.r.price||'POA')}</b></td>
+     <td>${x.r.effFrom}</td><td>${x.r.effTo||'Open'}</td><td>v${x.r.version}</td>
+     <td><span class="badge ${badge(x.st)}">${x.st}</span></td></tr>`).join('');
+  document.getElementById('shown').textContent = rows.length>300?`Showing 300 of ${rows.length} — search to narrow`:`${rows.length} rates`;
+  if(!R) document.getElementById('b-new').style.display='none';
+}
+function edit(i){
+  if(!R){ toast('Your role cannot maintain rates', true); return; }
+  const isNew = i<0;
+  const r = isNew? {customer:'',name:'',location:'',uom:'Unit',price:0,effFrom:new Date().toISOString().slice(0,10),effTo:'',gl:'',version:1,status:'Active'} : DB.rates[i];
+  openModal(`<h3>${isNew?'New rate':'Change rate (creates new version)'}</h3>
+   ${isNew?'':'<div class="note">Version '+r.version+' will be closed the day before the new effective date. The old rate stays in history and old invoices never change.</div>'}
+   <div class="formgrid">
+   <div><label>Customer</label><input id="m-cust" value="${r.customer}" ${isNew?'':'readonly'}></div>
+   <div><label>Product / Service</label><input id="m-name" value="${r.name}" ${isNew?'':'readonly'}></div>
+   <div><label>Location</label><input id="m-loc" value="${r.location}" ${isNew?'':'readonly'}></div>
+   <div><label>UOM</label><input id="m-uom" value="${r.uom}"></div>
+   <div><label>New rate (SAR)</label><input type="number" step="0.01" id="m-price" value="${typeof r.price==='number'?r.price:''}"></div>
+   <div><label>Effective from</label><input type="date" id="m-from" value="${isNew?r.effFrom:''}"></div>
+   <div><label>Effective to (empty = open)</label><input type="date" id="m-to" value=""></div>
+   <div style="grid-column:1/-1"><label>Revenue GL</label><input id="m-gl" class="mono" value="${r.gl||''}"></div></div>
+   <div class="actions"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveR(${i})">Save</button></div>`);
+}
+function saveR(i){
+  const v=id=>document.getElementById(id).value;
+  const price=parseFloat(v('m-price')), from=v('m-from');
+  if(isNaN(price)||price<0){ toast('Enter a valid rate', true); return; }
+  if(!from){ toast('Effective from date is required', true); return; }
+  if(i<0){
+    if(!v('m-cust')||!v('m-name')){ toast('Customer and product are required', true); return; }
+    if(DB.rates.some(r=>r.customer===v('m-cust')&&r.name===v('m-name')&&r.location===v('m-loc')&&rateStatus(r,from)==='Active'))
+      { toast('⛔ Overlapping rate period — an active rate already covers this date', true); return; }
+    DB.rates.unshift({customer:v('m-cust'),name:v('m-name'),ar:'',location:v('m-loc'),uom:v('m-uom'),price,gl:v('m-gl'),effFrom:from,effTo:v('m-to')||'',version:1,status:'Active'});
+    audit('CREATE','Rate '+v('m-name')+' / '+v('m-cust'), 'v1 = '+price);
+  } else {
+    const old=DB.rates[i];
+    if(from<=old.effFrom){ toast('⛔ New version must start after the current version ('+old.effFrom+')', true); return; }
+    const d=new Date(from); d.setDate(d.getDate()-1);
+    old.effTo=d.toISOString().slice(0,10);
+    DB.rates.splice(i,0,{...old, price, uom:v('m-uom'), gl:v('m-gl'), effFrom:from, effTo:v('m-to')||'', version:old.version+1});
+    audit('RATE_CHANGE','Rate '+old.name+' / '+old.customer, 'v'+old.version+' ('+old.price+') closed '+old.effTo+', v'+(old.version+1)+' = '+price+' from '+from);
+  }
+  save(); closeModal(); render(); toast('✅ Saved. Old version kept in history.');
+}
+function copyRate(i){
+  const r=DB.rates[i];
+  DB.rates.splice(i+1,0,{...r, customer:prompt('Copy this rate to which customer?', r.customer)||r.customer, version:1});
+  save(); audit('CREATE','Rate copy '+r.name,''); render(); toast('✅ Rate copied — edit it to adjust');
+}
+function history(i){
+  const r=DB.rates[i];
+  const versions=DB.rates.filter(x=>x.customer===r.customer&&x.name===r.name&&x.location===r.location).sort((a,b)=>a.version-b.version);
+  openModal('<h3>Version history — '+r.name+' ('+r.customer+')</h3><table><tr><th>Ver</th><th class="num">Rate</th><th>From</th><th>To</th><th>Status</th></tr>'+
+   versions.map(x=>`<tr><td>v${x.version}</td><td class="num">${fmt(x.price)}</td><td>${x.effFrom}</td><td>${x.effTo||'Open'}</td><td><span class="badge ${badge(rateStatus(x))}">${rateStatus(x)}</span></td></tr>`).join('')+
+   '</table><div class="actions"><button class="btn" onclick="closeModal()">Close</button></div>');
+}
+function expAll(){ dl('rate_cards',[['Customer','Product','Location','UOM','Rate','Effective From','Effective To','Version','Status','Revenue GL'],...DB.rates.map(r=>[r.customer,r.name,r.location,r.uom,r.price,r.effFrom,r.effTo||'Open',r.version,rateStatus(r),r.gl])]); }
+document.getElementById('imp').onchange=function(){
+  if(!R){ toast('Your role cannot import rates', true); return; }
+  readFileRows(this.files[0], rows=>{
+    let added=0;
+    rows.slice(1).forEach(r=>{ if(r[0]&&r[1]&&!isNaN(parseFloat(r[4]))){ DB.rates.unshift({customer:String(r[0]),name:String(r[1]),ar:'',location:String(r[2]||''),uom:String(r[3]||'Unit'),price:parseFloat(r[4]),effFrom:String(r[5]||'2026-01-01'),effTo:String(r[6]||''),version:1,status:'Active',gl:String(r[9]||'')}); added++; } });
+    save(); audit('CREATE','Rate import',added+' rates'); render(); toast('✅ Imported '+added+' rates');
+  }); this.value='';
+};
+render();
+</script></body></html>

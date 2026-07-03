@@ -1,0 +1,54 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><title>Min / Max Rules</title></head>
+<body><div class="main">
+<div class="card">
+<div class="toolbar">
+ <select class="f" id="f-period" onchange="render()"><option value="">Daily + Monthly</option><option value="DAILY">Daily (cars/day)</option><option value="MONTHLY">Monthly (SAR)</option></select>
+ <div class="spacer"></div>
+ <button class="btn" id="b-new" onclick="edit(-1)">＋ New rule</button>
+ <button class="btn sec" onclick="dl('min_max_rules',[['Customer','Type','Period','Min Jeddah','Min Riyadh','Min Dammam','Min Total','Max Jeddah','Max Riyadh','Max Dammam','Max Total'],...DB.minmax.map(m=>[m.customer,m.type,m.period,m.min.Jeddah,m.min.Riyadh,m.min.Dammam,m.min.Total,m.max.Jeddah,m.max.Riyadh,m.max.Dammam,m.max.Total])])">⬇️ Export Excel</button>
+</div>
+<div class="tablewrap"><table id="tbl"></table></div>
+<div class="note">Billing engine: SUM quantity per customer + location → if below Min bill the Min, above Max bill the Max, otherwise bill actual. Applied automatically to Storage.</div>
+</div></div>
+<script>
+shell('minmax.html','Minimum / Maximum Rules','From your Min & Max sheet — daily car bands and monthly SAR bands');
+const R = can('rates');
+function render(){
+  const fp=document.getElementById('f-period').value;
+  document.getElementById('tbl').innerHTML=
+  '<tr><th></th><th>Customer</th><th>Product type</th><th>Period</th><th class="num">Min Jeddah</th><th class="num">Min Riyadh</th><th class="num">Min Dammam</th><th class="num">Max Jeddah</th><th class="num">Max Riyadh</th><th class="num">Max Dammam</th></tr>'+
+  DB.minmax.map((m,i)=>({m,i})).filter(x=>!fp||x.m.period===fp).map(x=>
+  `<tr><td>${R?`<button class="btn sec mini" onclick="edit(${x.i})">✏️ Edit</button> <button class="btn danger mini" onclick="del(${x.i})">🗑</button>`:''}</td>
+   <td><b>${x.m.customer}</b></td><td>${x.m.type}</td>
+   <td><span class="badge ${x.m.period==='DAILY'?'b':'g'}">${x.m.period==='DAILY'?'Cars / day':'SAR / month'}</span></td>
+   <td class="num">${fmt0(x.m.min.Jeddah)}</td><td class="num">${fmt0(x.m.min.Riyadh)}</td><td class="num">${fmt0(x.m.min.Dammam)}</td>
+   <td class="num">${fmt0(x.m.max.Jeddah)}</td><td class="num">${fmt0(x.m.max.Riyadh)}</td><td class="num">${fmt0(x.m.max.Dammam)}</td></tr>`).join('');
+  if(!R) document.getElementById('b-new').style.display='none';
+}
+function edit(i){
+  if(!R){ toast('Your role cannot edit rules', true); return; }
+  const m=i>=0?DB.minmax[i]:{customer:'',type:'All',period:'MONTHLY',min:{Jeddah:0,Riyadh:0,Dammam:0,Total:0},max:{Jeddah:0,Riyadh:0,Dammam:0,Total:0}};
+  const inp=(id,v)=>`<input type="number" id="${id}" value="${v}">`;
+  openModal(`<h3>${i>=0?'Edit':'New'} Min/Max rule</h3><div class="formgrid">
+   <div><label>Customer</label><input id="m-cust" value="${m.customer}"></div>
+   <div><label>Product type</label><input id="m-type" value="${m.type}"></div>
+   <div><label>Period</label><select id="m-per"><option ${m.period==='DAILY'?'selected':''} value="DAILY">Daily (cars/day)</option><option ${m.period==='MONTHLY'?'selected':''} value="MONTHLY">Monthly (SAR)</option></select></div>
+   <div></div>
+   <div><label>Min Jeddah</label>${inp('mn-j',m.min.Jeddah)}</div><div><label>Min Riyadh</label>${inp('mn-r',m.min.Riyadh)}</div><div><label>Min Dammam</label>${inp('mn-d',m.min.Dammam)}</div><div></div>
+   <div><label>Max Jeddah</label>${inp('mx-j',m.max.Jeddah)}</div><div><label>Max Riyadh</label>${inp('mx-r',m.max.Riyadh)}</div><div><label>Max Dammam</label>${inp('mx-d',m.max.Dammam)}</div></div>
+   <div class="actions"><button class="btn sec" onclick="closeModal()">Cancel</button><button class="btn" onclick="saveM(${i})">Save</button></div>`);
+}
+function saveM(i){
+  const n=id=>+document.getElementById(id).value||0;
+  const v=id=>document.getElementById(id).value;
+  const obj={customer:v('m-cust'),type:v('m-type'),period:v('m-per'),
+   min:{Jeddah:n('mn-j'),Riyadh:n('mn-r'),Dammam:n('mn-d'),Total:n('mn-j')+n('mn-r')+n('mn-d')},
+   max:{Jeddah:n('mx-j'),Riyadh:n('mx-r'),Dammam:n('mx-d'),Total:n('mx-j')+n('mx-r')+n('mx-d')}};
+  if(!obj.customer){ toast('Customer required', true); return; }
+  for(const L of ['Jeddah','Riyadh','Dammam']) if(obj.max[L] && obj.min[L]>obj.max[L]){ toast('⛔ Min cannot be greater than Max ('+L+')', true); return; }
+  if(i>=0) Object.assign(DB.minmax[i],obj); else DB.minmax.push(obj);
+  save(); audit(i>=0?'UPDATE':'CREATE','MinMax '+obj.customer,obj.period); closeModal(); render(); toast('✅ Rule saved — recorded in audit trail');
+}
+function del(i){ if(confirm('Delete rule for '+DB.minmax[i].customer+'?')){ audit('DELETE','MinMax '+DB.minmax[i].customer,''); DB.minmax.splice(i,1); save(); render(); } }
+render();
+</script></body></html>

@@ -1,0 +1,40 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script><script src="js/data.js"></script><script src="js/app.js"></script><title>Dashboard — MLS Billing</title></head>
+<body><div class="main">
+<div class="kpis" id="kpis"></div>
+<div class="grid2">
+<div class="card"><h3>Revenue by month (SAR)</h3><div id="c-month"></div></div>
+<div class="card"><h3>Revenue by customer (SAR)</h3><div id="c-cust"></div></div>
+<div class="card"><h3>Revenue by product (SAR)</h3><div id="c-prod"></div></div>
+<div class="card"><h3>Revenue by location (SAR)</h3><div id="c-loc"></div></div>
+</div>
+<div class="card"><h3>⚠️ Alerts</h3><div id="alerts"></div></div>
+</div>
+<script>
+shell('dashboard.html','Executive Dashboard','Billing period: June 2026 — figures from your Excel plus anything you generate in this app');
+const inv=DB.invoices;
+const kpi=(l,v,cls)=>`<div class="kpi ${cls||''}"><div class="l">${l}</div><div class="v">${v}</div></div>`;
+const expRates = DB.rates.filter(r=>rateStatus(r)==='Active' && r.effTo && (new Date(r.effTo)-Date.now())/864e5 < DB.settings.alertDays).length;
+const expCont = DB.customers.filter(c=>c.end && (new Date(c.end)-Date.now())/864e5 < DB.settings.alertDays).length;
+document.getElementById('kpis').innerHTML =
+ kpi('Revenue (June)', fmt0(DB.total)+' SAR')+
+ kpi('Customers', DB.customers.length)+
+ kpi('Invoices', inv.length)+
+ kpi('Draft', inv.filter(i=>i.status==='Draft').length, 'warn')+
+ kpi('Approved', inv.filter(i=>i.status==='Approved'||i.status==='Posted').length,'ok')+
+ kpi('Credit notes', inv.filter(i=>i.doc==='CN').length)+
+ kpi('Contracts expiring', expCont, expCont?'bad':'ok')+
+ kpi('Rates expiring', expRates, expRates?'warn':'ok');
+function bars(id, arr, top){
+  const mx=Math.max(...arr.map(a=>a[1]),1);
+  document.getElementById(id).innerHTML=arr.slice(0,top).map(a=>
+   `<div class="bar-row"><div class="name">${a[0]}</div><div class="track"><div class="fill" style="width:${Math.max(1,a[1]/mx*100)}%"></div></div><div class="val">${fmt0(a[1])}</div></div>`).join('');
+}
+bars('c-month', [['Jun 2026', DB.total]], 12);
+bars('c-cust', DB.byCustomer, 12);
+bars('c-prod', DB.byProduct, 10);
+bars('c-loc', DB.byLocation, 8);
+const al=[];
+DB.customers.filter(c=>c.end && (new Date(c.end)-Date.now())/864e5 < DB.settings.alertDays).forEach(c=>al.push('🔴 Contract for <b>'+c.name+'</b> ends '+c.end));
+DB.rates.filter(r=>rateStatus(r)==='Active' && r.effTo && (new Date(r.effTo)-Date.now())/864e5 < DB.settings.alertDays).slice(0,6).forEach(r=>al.push('🟠 Rate <b>'+r.name+'</b> ('+r.customer+') expires '+r.effTo));
+document.getElementById('alerts').innerHTML = al.length? al.map(a=>'<div style="padding:5px 0;font-size:13px">'+a+'</div>').join('') : '<span class="hint">No alerts — contracts and rates are healthy</span>';
+</script></body></html>
